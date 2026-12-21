@@ -44,7 +44,6 @@ def get_dashboard_for_employee(data):
 					"Salary Structure Assignment",
 					"Salary Slip",
 					"Additional Salary",
-					"Timesheet",
 					"Employee Incentive",
 					"Retention Bonus",
 					"Bank Account",
