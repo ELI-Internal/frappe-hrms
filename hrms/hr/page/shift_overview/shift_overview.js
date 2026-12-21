@@ -98,6 +98,9 @@ class ShiftOverview {
 					.filter((e) => `${e.employee_name} ${e.department}`.toLowerCase().includes(search))
 					.map((e) => {
 						const details = [e.department];
+						if (!assigned && e.current_shift) {
+							details.push(__("Now in {0}", [e.current_shift]));
+						}
 						if (assigned && add.has(e.name)) {
 							details.push(__("New - not saved yet"));
 						} else if (assigned) {

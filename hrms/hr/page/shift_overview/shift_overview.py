@@ -56,14 +56,18 @@ def get_shift_employees(shift_type: str) -> dict:
 		limit_page_length=0,
 	)
 
-	records = {}
-	for row in get_current_assignments(getdate(), shift_type=shift_type):
-		records.setdefault(row.employee, []).append(row)
+	records, other_shifts = {}, {}
+	for row in get_current_assignments(getdate()):
+		if row.shift_type == shift_type:
+			records.setdefault(row.employee, []).append(row)
+		else:
+			other_shifts.setdefault(row.employee, {})[row.shift_type] = True
 
 	assigned, unassigned = [], []
 	for employee in employees:
 		rows = records.get(employee.name)
 		if not rows:
+			employee.current_shift = ", ".join(other_shifts.get(employee.name, []))
 			unassigned.append(employee)
 			continue
 
