@@ -9,13 +9,77 @@ import frappe
 from frappe import _, bold
 from frappe.model.docstatus import DocStatus
 from frappe.model.document import Document
-from frappe.utils import cstr, flt
+from frappe.utils import cstr, flt, getdate
 from frappe.utils.data import format_time, get_link_to_form, getdate
 
 from hrms.payroll.doctype.payroll_entry.payroll_entry import get_start_end_dates
 from hrms.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
 	get_assigned_salary_structure,
 )
+
+
+def get_attendance_with_overtime(employee: str, attendance_date) -> list[dict]:
+	"""Present days with hours beyond the shift length, for shifts that allow overtime"""
+	from hrms.hr.doctype.employee_checkin.employee_checkin import get_overtime_data
+
+	records = frappe.get_all(
+		"Attendance",
+		filters={
+			"employee": employee,
+			"docstatus": 1,
+			"attendance_date": attendance_date,
+			"status": "Present",
+		},
+		fields=[
+			"name",
+			"attendance_date",
+			"shift",
+			"working_hours",
+			"overtime_type",
+			"actual_overtime_duration",
+			"standard_working_hours",
+		],
+		order_by="attendance_date",
+	)
+
+	with_overtime = []
+	for record in records:
+		# worked out from the current hours, so later corrections to attendance are counted
+		data = get_overtime_data(record.shift, flt(record.working_hours)) if record.shift else {}
+		if data:
+			record.update(data)
+			record.overtime_type = record.overtime_type or frappe.db.get_value(
+				"Shift Type", record.shift, "overtime_type"
+			)
+		if record.overtime_type and flt(record.actual_overtime_duration) > 0:
+			with_overtime.append(record)
+
+	return with_overtime
+
+
+@frappe.whitelist()
+def get_overtime_for_date(employee: str, date: str) -> dict:
+	"""Values for one Overtime Details row, taken from that day's attendance"""
+	frappe.has_permission("Overtime Slip", "create", throw=True)
+	frappe.has_permission("Employee", "read", employee, throw=True)
+
+	records = get_attendance_with_overtime(employee, getdate(date))
+	if not records:
+		return {}
+
+	record = records[0]
+	maximum = flt(
+		frappe.db.get_value("Overtime Type", record.overtime_type, "maximum_overtime_hours_allowed")
+	)
+	duration = flt(record.actual_overtime_duration, 2)
+
+	return {
+		"reference_document": record.name,
+		"overtime_type": record.overtime_type,
+		"overtime_duration": min(duration, maximum) if maximum else duration,
+		"standard_working_hours": record.standard_working_hours,
+		"maximum_overtime_hours_allowed": maximum,
+	}
 
 
 class OvertimeSlip(Document):
@@ -53,6 +117,8 @@ class OvertimeSlip(Document):
 
 		self.validate_overlap()
 		self.validate_overtime_date_and_duration()
+		# the durations can be edited by hand
+		self.total_overtime_duration = sum(flt(d.overtime_duration) for d in self.overtime_details)
 
 	def on_submit(self):
 		self.process_overtime_slip()
@@ -167,26 +233,12 @@ class OvertimeSlip(Document):
 	def get_attendance_records(self):
 		records = []
 		if self.start_date and self.end_date:
-			records = frappe.get_all(
-				"Attendance",
-				fields=[
-					"name",
-					"attendance_date",
-					"overtime_type",
-					"actual_overtime_duration",
-					"standard_working_hours",
-				],
-				filters={
-					"employee": self.employee,
-					"docstatus": 1,
-					"attendance_date": ("between", [getdate(self.start_date), getdate(self.end_date)]),
-					"status": "Present",
-					"overtime_type": ["!=", ""],
-				},
+			records = get_attendance_with_overtime(
+				self.employee, ["between", [getdate(self.start_date), getdate(self.end_date)]]
 			)
 			if not len(records):
 				frappe.throw(
-					_("No attendance records found for employee {0} between {1} and {2}").format(
+					_("No overtime found in attendance for employee {0} between {1} and {2}").format(
 						self.employee, self.start_date, self.end_date
 					)
 				)
@@ -265,6 +317,8 @@ class OvertimeSlip(Document):
 			fields=[
 				"name",
 				"standard_multiplier",
+				"saturday_multiplier",
+				"sunday_multiplier",
 				"weekend_multiplier",
 				"public_holiday_multiplier",
 				"applicable_for_weekend",
@@ -362,11 +416,20 @@ class OvertimeSlip(Document):
 		multiplier = overtime_details.get("standard_multiplier", 1)
 
 		holiday_info = holiday_date_map.get(overtime_date_str)
-		if holiday_info:
-			if overtime_details.get("applicable_for_weekend") and holiday_info.weekly_off:
-				multiplier = overtime_details.get("weekend_multiplier", multiplier)
-			elif overtime_details.get("applicable_for_public_holiday") and not holiday_info.weekly_off:
-				multiplier = overtime_details.get("public_holiday_multiplier", multiplier)
+		# Saturday and Sunday have their own rates, whether or not they are weekly offs
+		day_field = {5: "saturday_multiplier", 6: "sunday_multiplier"}.get(getdate(overtime_date).weekday())
+		day_multiplier = overtime_details.get("applicable_for_weekend") and overtime_details.get(day_field)
+
+		if (
+			holiday_info
+			and not holiday_info.weekly_off
+			and overtime_details.get("applicable_for_public_holiday")
+		):
+			multiplier = overtime_details.get("public_holiday_multiplier", multiplier)
+		elif day_multiplier:
+			multiplier = day_multiplier
+		elif holiday_info and holiday_info.weekly_off and overtime_details.get("applicable_for_weekend"):
+			multiplier = overtime_details.get("weekend_multiplier", multiplier)
 
 		amount = overtime_duration * applicable_hourly_rate * multiplier
 		return amount
@@ -391,6 +454,8 @@ class OvertimeSlip(Document):
 			fieldname=[
 				"name",
 				"standard_multiplier",
+				"saturday_multiplier",
+				"sunday_multiplier",
 				"weekend_multiplier",
 				"public_holiday_multiplier",
 				"applicable_for_weekend",

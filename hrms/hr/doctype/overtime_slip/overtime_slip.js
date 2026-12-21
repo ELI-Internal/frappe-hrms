@@ -49,3 +49,28 @@ frappe.ui.form.on("Overtime Slip", {
 		}
 	},
 });
+
+frappe.ui.form.on("Overtime Details", {
+	date: async (frm, cdt, cdn) => {
+		const row = locals[cdt][cdn];
+		if (!frm.doc.employee || !row.date) return;
+
+		const { message } = await frappe.call({
+			method: "hrms.hr.doctype.overtime_slip.overtime_slip.get_overtime_for_date",
+			args: { employee: frm.doc.employee, date: row.date },
+		});
+
+		// clear the previous date's values when the new date has no overtime
+		await frappe.model.set_value(cdt, cdn, {
+			reference_document: message.reference_document || null,
+			overtime_type: message.overtime_type || null,
+			overtime_duration: message.overtime_duration || 0,
+			standard_working_hours: message.standard_working_hours || 0,
+			maximum_overtime_hours_allowed: message.maximum_overtime_hours_allowed || 0,
+		});
+
+		if (!message.reference_document) {
+			frappe.show_alert({ message: __("No extra hours found on this date"), indicator: "orange" });
+		}
+	},
+});

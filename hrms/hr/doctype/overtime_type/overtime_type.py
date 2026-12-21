@@ -27,7 +27,9 @@ class OvertimeType(Document):
 		overtime_calculation_method: DF.Literal["Salary Component Based", "Fixed Hourly Rate"]
 		overtime_salary_component: DF.Link
 		public_holiday_multiplier: DF.Float
+		saturday_multiplier: DF.Float
 		standard_multiplier: DF.Float
+		sunday_multiplier: DF.Float
 		weekend_multiplier: DF.Float
 	# end: auto-generated types
 
