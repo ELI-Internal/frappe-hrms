@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from itertools import groupby
 
 import frappe
@@ -38,6 +38,12 @@ from hrms.utils import get_date_range
 from hrms.utils.holiday_list import get_holiday_dates_between, get_holiday_dates_between_range
 
 EMPLOYEE_CHUNK_SIZE = 50
+
+
+def is_full_day_shift(start_time: time, end_time: time) -> bool:
+	"""A flexible shift, e.g. 00:00:00 to 23:59:59"""
+	minutes = (datetime.combine(date.min, end_time) - datetime.combine(date.min, start_time)).total_seconds() / 60
+	return minutes >= 1439
 
 
 class ShiftType(Document):
@@ -86,7 +92,10 @@ class ShiftType(Document):
 		start = get_time(self.start_time)
 		end = get_time(self.end_time)
 		self.validate_same_start_and_end(start, end)
-		self.validate_circular_shift(start, end)
+		if is_full_day_shift(start, end):
+			self.set_flexible_shift_defaults()
+		else:
+			self.validate_circular_shift(start, end)
 		self.validate_unlinked_logs()
 		self.validate_absent_buffer_days()
 
@@ -96,6 +105,13 @@ class ShiftType(Document):
 				title=_("Invalid Shift Times"),
 				msg=_("Start time and end time cannot be same."),
 			)
+
+	def set_flexible_shift_defaults(self):
+		"""A shift covering the whole day has no room for buffers, and no fixed time to be late or leave early"""
+		self.begin_check_in_before_shift_start_time = 0
+		self.allow_check_out_after_shift_end_time = 0
+		self.enable_late_entry_marking = 0
+		self.enable_early_exit_marking = 0
 
 	def validate_circular_shift(self, start_time: datetime.time, end_time: datetime.time):
 		shift_start, shift_end = self.get_shift_start_and_shift_end(start_time, end_time)

@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, cint, flt, get_datetime, now_datetime
+from frappe.utils import add_days, cint, flt, get_datetime, get_time, now_datetime
 
 from hrms.hr.doctype.shift_assignment.shift_assignment import get_actual_start_end_datetime_of_shift
 from hrms.hr.utils import (
@@ -449,6 +449,12 @@ def is_short_hours(shift_name, working_hours) -> bool:
 		None,
 	)
 	if start_time is None or end_time is None:
+		return False
+
+	from hrms.hr.doctype.shift_type.shift_type import is_full_day_shift
+
+	if is_full_day_shift(get_time(start_time), get_time(end_time)):
+		# flexible shift: there is no fixed duration to fall short of
 		return False
 
 	return flt(working_hours) < calculate_time_difference(start_time, end_time)
