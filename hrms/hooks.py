@@ -417,7 +417,3 @@ employee_holiday_list = ["hrms.utils.holiday_list.get_holiday_list_for_employee"
 export_python_type_annotations = True
 require_type_annotated_api_methods = True
 repost_allowed_doctypes = ["Expense Claim"]
-
-# 12-hour time format
-before_request = ["hrms.utils.use_12_hour_time"]
-before_job = ["hrms.utils.use_12_hour_time"]

@@ -62,12 +62,6 @@ def get_employee_email(employee_id: str) -> str | None:
 	)
 
 
-def use_12_hour_time(**kwargs):
-	"""Server side of the 12-hour format: emails, printouts, PDFs and messages"""
-	# `a` is AM/PM for the server's formatter; the browser gets "A" in extend_bootinfo
-	frappe.local.user_time_format = "hh:mm a"
-
-
 def extend_bootinfo(bootinfo):
 	bootinfo.hr_only_setup = bool(frappe.conf.sk_hrms)
 	# show and enter times in 12-hour format on screen. Values are still stored in 24-hour format.
