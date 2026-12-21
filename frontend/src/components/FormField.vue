@@ -134,6 +134,17 @@
 		/>
 
 		<!-- Time -->
+		<!-- native input: frappe-ui's Input has no time type -->
+		<input
+			v-else-if="props.fieldtype === 'Time'"
+			type="time"
+			class="form-input block w-full rounded border-gray-100 bg-gray-100 text-base text-gray-800"
+			:value="modelValue"
+			:disabled="isReadOnly"
+			@input="(e) => emit('update:modelValue', e.target.value)"
+			@change="(e) => emit('change', e.target.value)"
+		/>
+
 		<!-- Datetime -->
 		<DateTimePicker
 			v-else-if="props.fieldtype === 'Datetime'"

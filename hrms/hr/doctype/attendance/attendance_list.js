@@ -1,17 +1,101 @@
 frappe.listview_settings["Attendance"] = {
-	add_fields: ["status", "attendance_date"],
+	add_fields: ["status", "attendance_date", "late_entry", "short_hours"],
 
 	get_indicator: function (doc) {
-		if (["Present", "Work From Home"].includes(doc.status)) {
-			return [__(doc.status), "green", "status,=," + doc.status];
+		const short = { Present: __("P"), Absent: __("AB"), "On Leave": __("L"), "Work From Home": __("WFH") };
+		const label = short[doc.status] || __(doc.status);
+		if (
+			(doc.late_entry || doc.short_hours) &&
+			["Present", "Work From Home", "Half Day"].includes(doc.status)
+		) {
+			const marks = [];
+			if (doc.late_entry) marks.push(__("Late"));
+			if (doc.short_hours) marks.push(__("Short Hours"));
+			const filter = doc.late_entry ? "late_entry,=,1" : "short_hours,=,1";
+			return [[label, ...marks].join(" · "), "red", filter];
+		} else if (["Present", "Work From Home"].includes(doc.status)) {
+			return [label, "green", "status,=," + doc.status];
 		} else if (["Absent", "On Leave"].includes(doc.status)) {
-			return [__(doc.status), "red", "status,=," + doc.status];
+			return [label, "red", "status,=," + doc.status];
 		} else if (doc.status == "Half Day") {
 			return [__(doc.status), "orange", "status,=," + doc.status];
 		}
 	},
+	refresh: function (list_view) {
+		const names = list_view.data.map((doc) => doc.name);
+		if (!names.length) return;
+
+		frappe
+			.call({
+				method: "hrms.hr.doctype.attendance.attendance.get_list_marks",
+				args: { names },
+			})
+			.then((r) => {
+				list_view.attendance_marks = r.message;
+				list_view.render_list();
+			});
+	},
+
+	add_status_icons: function (list_view) {
+		const tip = (text, content) =>
+			`<span class="attendance-tip" data-tip="${frappe.utils.escape_html(text)}" style="margin-right:8px">${content}</span>`;
+		const get_badge = list_view.get_indicator_html.bind(list_view);
+
+		list_view.get_indicator_html = (doc, show_workflow_state) => {
+			const marks = list_view.attendance_marks?.[doc.name];
+			let badge = get_badge(doc, show_workflow_state);
+			// the badge shows a short code, so its tooltip spells out the status
+			if (doc.docstatus === 1) {
+				badge = tip(__(doc.status), badge.replace(/title="[^"]*"/, ""));
+			}
+			if (!marks) return badge;
+
+			// a warning replaces the status when the day's entry is incomplete
+			const status = marks.missing
+				? tip(__("Missing attendance"), `<span style="font-size:15px">&#9888;&#65039;</span>`)
+				: badge;
+			const request = marks.requests
+				? tip(marks.requests, `<span style="font-size:15px">&#128221;</span>`)
+				: "";
+			return `<span>${status}${request}</span>`;
+		};
+
+		this.bind_tooltips();
+	},
+
+	bind_tooltips: function () {
+		// native title tooltips are slow and unreliable here, so show one right away
+		const hide = () => $(".attendance-tooltip").remove();
+
+		$(document)
+			.off(".attendance_tip")
+			.on("mouseenter.attendance_tip", ".attendance-tip", function () {
+				hide();
+				const box = this.getBoundingClientRect();
+				$('<div class="attendance-tooltip"></div>')
+					.text($(this).attr("data-tip"))
+					.css({
+						position: "fixed",
+						top: box.bottom + 6,
+						left: box.left,
+						zIndex: 2000,
+						whiteSpace: "pre-line",
+						pointerEvents: "none",
+						padding: "6px 10px",
+						borderRadius: 6,
+						fontSize: 13,
+						background: "var(--gray-900)",
+						color: "var(--gray-50)",
+					})
+					.appendTo(document.body);
+			})
+			.on("mouseleave.attendance_tip click.attendance_tip", ".attendance-tip", hide);
+		frappe.router.on("change", hide);
+	},
+
 	onload: function (list_view) {
 		let me = this;
+		this.add_status_icons(list_view);
 		if (frappe.perm.has_perm("Attendance", 0, "create")) {
 			list_view.page.add_inner_button(__("Mark Attendance"), function () {
 				let first_day_of_month = moment().startOf("month");

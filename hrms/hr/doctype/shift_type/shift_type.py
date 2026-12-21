@@ -51,6 +51,7 @@ class ShiftType(Document):
 
 		absent_buffer_days: DF.Int
 		allow_check_out_after_shift_end_time: DF.Int
+		allow_manual_checkin: DF.Check
 		allow_overtime: DF.Check
 		auto_update_last_sync: DF.Check
 		begin_check_in_before_shift_start_time: DF.Int
@@ -69,6 +70,7 @@ class ShiftType(Document):
 		holiday_list: DF.Link | None
 		last_sync_of_checkin: DF.Datetime | None
 		late_entry_grace_period: DF.Int
+		manual_checkin_before_shift_start: DF.Int
 		mark_auto_attendance_on_holidays: DF.Check
 		overtime_type: DF.Link | None
 		process_attendance_after: DF.Date | None

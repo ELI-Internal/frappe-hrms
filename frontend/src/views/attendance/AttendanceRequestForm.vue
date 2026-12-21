@@ -74,14 +74,6 @@ watch(
 	}
 )
 
-watch(
-	() => attendanceRequest.value.half_day,
-	(half_day) => {
-		const half_day_date = formFields.data.find((field) => field.fieldname === "half_day_date")
-		half_day_date.hidden = !half_day
-	}
-)
-
 // helper functions
 function setFormReadOnly() {
 	formFields.data.map((field) => (field.read_only = true))

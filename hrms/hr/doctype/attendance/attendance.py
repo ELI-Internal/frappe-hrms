@@ -2,7 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import frappe
 from frappe import _
@@ -13,10 +13,12 @@ from frappe.utils import (
 	cint,
 	create_batch,
 	cstr,
+	flt,
 	format_date,
 	get_datetime,
 	get_link_to_form,
 	getdate,
+	now_datetime,
 	nowdate,
 )
 from frappe.utils.background_jobs import get_job
@@ -66,6 +68,7 @@ class Attendance(Document):
 		out_time: DF.Datetime | None
 		overtime_type: DF.Link | None
 		shift: DF.Link | None
+		short_hours: DF.Check
 		standard_working_hours: DF.Float
 		status: DF.Literal["", "Present", "Absent", "On Leave", "Half Day", "Work From Home"]
 		working_hours: DF.Float
@@ -553,3 +556,126 @@ def get_employee_shift(employee: str, for_date: str | date | None = None) -> str
 		return default_shift
 
 	return None
+
+
+@frappe.whitelist()
+def get_list_marks(names: str | list) -> dict:
+	"""Missing punch and leave/attendance request details for rows of the Attendance list."""
+	from hrms.hr.attendance_day import get_requests, is_missing_punch
+
+	records = frappe.get_list(
+		"Attendance",
+		filters={"name": ("in", frappe.parse_json(names))},
+		fields=["name", "employee", "attendance_date", "status", "in_time", "out_time"],
+		limit_page_length=0,
+	)
+	if not records:
+		return {}
+
+	dates = [r.attendance_date for r in records]
+	logs = {}
+	for log in frappe.get_all(
+		"Employee Checkin",
+		filters={
+			"employee": ("in", list({r.employee for r in records})),
+			"time": ("between", [min(dates), add_days(max(dates), 1)]),
+		},
+		fields=["employee", "log_type", "time", "shift_start"],
+		order_by="time",
+	):
+		logs.setdefault((log.employee, getdate(log.shift_start or log.time)), []).append(log)
+
+	requests = {}
+	result = {}
+	for record in records:
+		date = record.attendance_date
+		if date not in requests:
+			requests[date] = get_requests([r.employee for r in records if r.attendance_date == date], date)
+
+		punches = logs.get((record.employee, date))
+		# approved corrections are saved on Attendance, not on the punches
+		corrected = record.in_time and record.out_time
+		missing = record.status not in ("On Leave", "Work From Home") and not corrected
+		missing = missing and bool(
+			record.in_time or record.out_time or (punches and is_missing_punch(punches))
+		)
+		result[record.name] = {
+			"missing": missing,
+			"requests": "\n".join(requests[date].get(record.employee, [])),
+		}
+	return result
+
+
+def evaluate_shift_rules(shift_type: str, day: datetime, in_time: datetime, out_time: datetime, hours: float) -> dict:
+	"""Late entry, early exit, short hours and status for corrected timings, as per the shift."""
+	from hrms.hr.doctype.employee_checkin.employee_checkin import is_short_hours
+
+	shift = frappe.get_cached_doc("Shift Type", shift_type)
+	start = day + shift.start_time
+	end = day + shift.end_time
+	if end <= start:
+		end += timedelta(days=1)
+
+	result = {"short_hours": cint(is_short_hours(shift_type, hours))}
+	if shift.enable_late_entry_marking:
+		result["late_entry"] = cint(in_time > start + timedelta(minutes=cint(shift.late_entry_grace_period)))
+	if shift.enable_early_exit_marking:
+		result["early_exit"] = cint(out_time < end - timedelta(minutes=cint(shift.early_exit_grace_period)))
+
+	if hours < flt(shift.working_hours_threshold_for_absent):
+		result["status"] = "Absent"
+	elif hours < flt(shift.working_hours_threshold_for_half_day):
+		result.update(status="Half Day", half_day_status="Absent")
+	return result
+
+
+@frappe.whitelist(methods=["POST"])
+def set_clock_out(name: str, out_time: str | datetime, reason: str) -> None:
+	"""Add a missing clock-out, or correct a wrong one, on a submitted attendance."""
+	doc = frappe.get_doc("Attendance", name)
+	doc.check_permission("submit")
+
+	if doc.docstatus != 1 or doc.status in ("On Leave", "Work From Home") or not doc.in_time:
+		frappe.throw(_("Clock-out can only be set on a submitted attendance that has a clock-in"))
+	if doc.employee == frappe.db.get_value("Employee", {"user_id": frappe.session.user}):
+		if "System Manager" not in frappe.get_roles():
+			frappe.throw(_("You cannot correct your own attendance"))
+
+	out_time = get_datetime(out_time)
+	if not (doc.in_time < out_time <= doc.in_time + timedelta(hours=24)):
+		frappe.throw(_("Clock-out must be after the clock-in, and within 24 hours of it"))
+	if out_time > now_datetime():
+		frappe.throw(_("Clock-out cannot be in the future"))
+
+	hours = flt(doc.working_hours)
+	if doc.out_time:
+		hours += (out_time - doc.out_time).total_seconds() / 3600
+	else:
+		# hours already counted from earlier IN/OUT pairs stay, add the open session
+		last_in = doc.in_time
+		if hours:
+			last_in = (
+				frappe.db.get_value("Employee Checkin", {"attendance": name}, "time", order_by="time desc")
+				or doc.in_time
+			)
+		hours += (out_time - last_in).total_seconds() / 3600
+	hours = round(max(hours, 0), 2)
+
+	values = {
+		"out_time": out_time,
+		"working_hours": hours,
+		"status": "Present",
+		"half_day_status": None,
+	}
+	if doc.shift:
+		day = datetime.combine(doc.attendance_date, datetime.min.time())
+		values.update(evaluate_shift_rules(doc.shift, day, doc.in_time, out_time, hours))
+
+	old = doc.out_time or _("missing")
+	doc.db_set(values)
+	doc.add_comment(
+		comment_type="Info",
+		text=_("Clock-out changed from {0} to {1}. Reason: {2}").format(
+			old, out_time, frappe.utils.escape_html(reason)
+		),
+	)

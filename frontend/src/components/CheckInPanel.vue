@@ -4,7 +4,7 @@
 			{{ __("Hey, {0} 👋", [employee?.data?.first_name]) }}
 		</h2>
 
-		<template v-if="settings.data?.allow_employee_checkin_from_mobile_app">
+		<template v-if="canCheckin">
 			<div class="font-medium text-sm text-gray-500 mt-1.5" v-if="lastLog?.time">
 				<span>{{ __("Last {0} was at {1}", [__(lastLogType), formatTimestamp(lastLog.time)]) }}</span>
 				<span class="whitespace-pre"> &middot; </span>
@@ -34,7 +34,7 @@
 	</div>
 
 	<ion-modal
-		v-if="settings.data?.allow_employee_checkin_from_mobile_app"
+		v-if="canCheckin"
 		ref="modal"
 		trigger="open-checkin-modal"
 		:initial-breakpoint="1"
@@ -78,7 +78,7 @@
 </template>
 
 <script setup>
-import { createListResource, toast, FeatherIcon } from "frappe-ui"
+import { createListResource, createResource, toast, FeatherIcon } from "frappe-ui"
 import { computed, inject, ref, onMounted, onBeforeUnmount } from "vue"
 import { IonModal, modalController } from "@ionic/vue"
 
@@ -105,6 +105,16 @@ const checkins = createListResource({
 	orderBy: "time desc",
 })
 checkins.reload()
+
+// whether the employee's shift allows manual check-in right now
+const manualCheckinStatus = createResource({
+	url: "hrms.hr.doctype.employee_checkin.employee_checkin.get_manual_checkin_status",
+	auto: true,
+})
+
+const canCheckin = computed(
+	() => settings.data?.allow_employee_checkin_from_mobile_app && manualCheckinStatus.data?.allowed
+)
 
 const lastLog = computed(() => {
 	if (!checkins.data?.length) return null

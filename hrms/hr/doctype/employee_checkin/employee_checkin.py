@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, get_datetime
+from frappe.utils import add_days, cint, flt, get_datetime, now_datetime
 
 from hrms.hr.doctype.shift_assignment.shift_assignment import get_actual_start_end_datetime_of_shift
 from hrms.hr.utils import (
@@ -55,6 +55,7 @@ class EmployeeCheckin(Document):
 		validate_active_employee(self.employee)
 		self.validate_duplicate_log()
 		self.validate_time_change()
+		self.validate_manual_checkin()
 		self.fetch_shift()
 		self.set_geolocation()
 		self.validate_distance_from_shift_location()
@@ -82,6 +83,24 @@ class EmployeeCheckin(Document):
 				msg=_(
 					"An attendance record is linked to this checkin. Please cancel the attendance before modifying time."
 				),
+			)
+
+	def validate_manual_checkin(self):
+		"""Block self check-ins (Desk / mobile app) outside a shift that allows manual check-in.
+		Device logs, logs added by HR for other employees and HR Manager / System Manager are not affected."""
+		if not (self.is_new() or self.flags.in_insert) or self.device_id:
+			return
+
+		if frappe.db.get_value("Employee", self.employee, "user_id") != frappe.session.user:
+			return
+
+		if {"HR Manager", "System Manager"} & set(frappe.get_roles()):
+			return
+
+		if not is_manual_checkin_allowed(self.employee, get_datetime(self.time)):
+			frappe.throw(
+				_("Manual check-in is not allowed for your shift at this time."),
+				title=_("Check-in Not Allowed"),
 			)
 
 	@frappe.whitelist()
@@ -157,6 +176,72 @@ class EmployeeCheckin(Document):
 
 
 @frappe.whitelist(methods=["POST"])
+@frappe.whitelist()
+def get_manual_checkin_status() -> dict:
+	"""Whether the logged-in employee may check in manually right now."""
+	employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"})
+	if not employee:
+		return {"allowed": False}
+	return {"allowed": is_manual_checkin_allowed(employee, now_datetime())}
+
+
+def is_manual_checkin_allowed(employee: str, timestamp: datetime) -> bool:
+	"""True if the employee has a shift allowing manual check-in, and the timestamp falls between
+	(shift start - 'Show Check-in Button Before Shift Start') and (shift end + 'Allow check-out after shift end time').
+	If that setting is 0, any time on a shift day is allowed.
+	Considers shift assignments, else the employee's default shift; no shift means not allowed."""
+	default_shift = frappe.db.get_value("Employee", employee, "default_shift")
+	ShiftAssignment = frappe.qb.DocType("Shift Assignment")
+
+	# check yesterday as well, for shifts that run past midnight
+	for day in (add_days(timestamp.date(), -1), timestamp.date(), add_days(timestamp.date(), 1)):
+		shift_types = (
+			frappe.qb.from_(ShiftAssignment)
+			.select(ShiftAssignment.shift_type)
+			.where(
+				(ShiftAssignment.employee == employee)
+				& (ShiftAssignment.docstatus == 1)
+				& (ShiftAssignment.status == "Active")
+				& (ShiftAssignment.start_date <= day)
+				& (ShiftAssignment.end_date.isnull() | (ShiftAssignment.end_date >= day))
+			)
+		).run(pluck=True) or ([default_shift] if default_shift else [])
+
+		for shift_type in shift_types:
+			shift = frappe.get_cached_value(
+				"Shift Type",
+				shift_type,
+				[
+					"start_time",
+					"end_time",
+					"allow_manual_checkin",
+					"manual_checkin_before_shift_start",
+					"allow_check_out_after_shift_end_time",
+				],
+				as_dict=True,
+			)
+			if not shift or not shift.allow_manual_checkin:
+				continue
+
+			start = datetime.combine(day, datetime.min.time()) + shift.start_time
+			end = datetime.combine(day, datetime.min.time()) + shift.end_time
+			if end <= start:
+				end += timedelta(days=1)
+
+			window_end = end + timedelta(minutes=cint(shift.allow_check_out_after_shift_end_time))
+			if not cint(shift.manual_checkin_before_shift_start):
+				# 0 = allowed all day on a shift day (plus the check-out window of a shift running past midnight)
+				if timestamp.date() == day or start <= timestamp <= window_end:
+					return True
+				continue
+
+			window_start = start - timedelta(minutes=cint(shift.manual_checkin_before_shift_start))
+			if window_start <= timestamp <= window_end:
+				return True
+
+	return False
+
+
 def add_log_based_on_employee_field(
 	employee_field_value: str | int,
 	timestamp: str | datetime,
@@ -301,6 +386,7 @@ def create_or_update_attendance(
 	overtime_type=None,
 ):
 	"""Creates a new attendance or updates an existing half-day attendance."""
+	short_hours = is_short_hours(shift, working_hours)
 	if attendance := get_existing_half_day_attendance(employee, attendance_date):
 		frappe.db.set_value(
 			"Attendance",
@@ -310,6 +396,7 @@ def create_or_update_attendance(
 				"shift": shift,
 				"late_entry": late_entry,
 				"early_exit": early_exit,
+				"short_hours": short_hours,
 				"in_time": in_time,
 				"out_time": out_time,
 				"half_day_status": "Absent" if attendance_status == "Absent" else "Present",
@@ -329,6 +416,7 @@ def create_or_update_attendance(
 				"shift": shift,
 				"late_entry": late_entry,
 				"early_exit": early_exit,
+				"short_hours": short_hours,
 				"in_time": in_time,
 				"out_time": out_time,
 			}
@@ -349,6 +437,21 @@ def create_or_update_attendance(
 		attendance.submit()
 
 	return attendance
+
+
+def is_short_hours(shift_name, working_hours) -> bool:
+	"""Whether working hours fall below the shift duration (end time - start time)."""
+	if not shift_name or working_hours is None:
+		return False
+
+	start_time, end_time = frappe.db.get_value("Shift Type", shift_name, ["start_time", "end_time"]) or (
+		None,
+		None,
+	)
+	if start_time is None or end_time is None:
+		return False
+
+	return flt(working_hours) < calculate_time_difference(start_time, end_time)
 
 
 def get_overtime_data(shift_name, working_hours):

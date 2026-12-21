@@ -2,14 +2,30 @@
 # For license information, please see license.txt
 
 
+import json
+from datetime import datetime, timedelta
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, date_diff, format_date, get_link_to_form, getdate
+from frappe.utils import (
+	add_days,
+	cint,
+	date_diff,
+	flt,
+	format_date,
+	get_datetime,
+	get_link_to_form,
+	get_time,
+	getdate,
+)
 
 from erpnext.setup.doctype.employee.employee import is_holiday
 
 import hrms
+from hrms.hr.doctype.attendance.attendance import evaluate_shift_rules
+from hrms.hr.doctype.employee_checkin.employee_checkin import is_short_hours
+from hrms.hr.doctype.shift_assignment.shift_assignment import get_employee_shift
 from hrms.hr.utils import validate_active_employee, validate_dates
 
 
@@ -27,27 +43,67 @@ class AttendanceRequest(Document):
 		from frappe.types import DF
 
 		amended_from: DF.Link | None
+		cancellation_reason: DF.SmallText | None
+		cancellation_status: DF.Literal["", "Pending", "Approved", "Rejected"]
 		company: DF.Link
 		department: DF.Link | None
 		employee: DF.Link
 		employee_name: DF.Data | None
 		explanation: DF.SmallText | None
 		from_date: DF.Date
+		from_time: DF.Time | None
 		half_day: DF.Check
 		half_day_date: DF.Date | None
 		include_holidays: DF.Check
+		previous_attendance: DF.SmallText | None
 		reason: DF.Literal["Work From Home", "On Duty"]
 		shift: DF.Link | None
 		to_date: DF.Date
+		to_time: DF.Time | None
 	# end: auto-generated types
 
 	def validate(self):
 		validate_active_employee(self.employee)
 		validate_dates(self, self.from_date, self.to_date, False)
+		self.validate_times()
 		self.validate_shifts()
 		self.validate_half_day()
 		self.validate_request_overlap()
 		self.validate_no_attendance_to_create()
+
+	def is_time_request(self) -> bool:
+		return bool(self.from_time and self.to_time)
+
+	def validate_times(self):
+		if not (self.from_time or self.to_time):
+			return
+
+		if not self.is_time_request():
+			frappe.throw(_("Please set both From Time and To Time"))
+		if getdate(self.from_date) != getdate(self.to_date):
+			frappe.throw(_("A request with From Time and To Time can only be for a single day"))
+
+		self.half_day = 0
+		self.half_day_date = None
+
+		if not self.shift:
+			# open-ended shift assignments are not picked up by validate_shifts
+			self.shift = frappe.db.get_value(
+				"Attendance",
+				{"employee": self.employee, "attendance_date": self.from_date, "docstatus": 1},
+				"shift",
+			) or get_employee_shift(self.employee, get_datetime(f"{self.from_date} {self.from_time}"), True).get(
+				"shift_type", {}
+			).get("name")
+
+		if get_time(self.to_time) <= get_time(self.from_time) and not self.is_overnight_shift():
+			frappe.throw(_("To Time must be after From Time"))
+
+	def is_overnight_shift(self) -> bool:
+		if not self.shift:
+			return False
+		start, end = frappe.db.get_value("Shift Type", self.shift, ["start_time", "end_time"])
+		return end <= start
 
 	def validate_half_day(self):
 		if self.half_day:
@@ -143,6 +199,7 @@ class AttendanceRequest(Document):
 		self.create_attendance_records()
 
 	def on_cancel(self):
+		self.restore_previous_attendance()
 		attendance_list = frappe.get_all(
 			"Attendance", {"employee": self.employee, "attendance_request": self.name, "docstatus": 1}
 		)
@@ -160,6 +217,10 @@ class AttendanceRequest(Document):
 
 	def create_or_update_attendance(self, date: str):
 		doc = self.get_attendance_doc(date)
+		if self.is_time_request():
+			self.apply_requested_time(date, doc)
+			return
+
 		status = self.get_attendance_status(date)
 
 		if doc:
@@ -219,6 +280,90 @@ class AttendanceRequest(Document):
 			doc.half_day_status = "Absent" if status == "Half Day" else None
 			doc.insert(ignore_permissions=True)
 			doc.submit()
+
+	def apply_requested_time(self, date: str, doc: Document | None):
+		"""Add the requested time to the day's attendance and re-evaluate status and marks."""
+		day = datetime.combine(getdate(date), datetime.min.time())
+		requested_in = datetime.combine(day.date(), get_time(self.from_time))
+		requested_out = datetime.combine(day.date(), get_time(self.to_time))
+		if requested_out <= requested_in:
+			requested_out += timedelta(days=1)
+		requested_hours = (requested_out - requested_in).total_seconds() / 3600
+
+		if not doc and frappe.db.exists(
+			"Employee Checkin",
+			{"employee": self.employee, "time": ("between", [date, date]), "skip_auto_attendance": 0},
+		):
+			# creating it now would leave the day's check-ins out of attendance
+			frappe.throw(
+				_("Attendance for {0} is not marked yet. Submit this request after the shift has been processed.").format(
+					frappe.bold(format_date(date))
+				)
+			)
+
+		in_time, out_time = requested_in, requested_out
+		hours = requested_hours
+		if doc:
+			hours += flt(doc.working_hours)
+			if doc.in_time and doc.out_time:
+				# do not count time that is already part of the worked period twice
+				overlap = min(requested_out, doc.out_time) - max(requested_in, doc.in_time)
+				hours -= max(overlap.total_seconds(), 0) / 3600
+			elif doc.in_time and not doc.out_time:
+				# missing clock-out: the request closes the session opened by the clock-in
+				hours = (max(requested_out, doc.in_time) - doc.in_time).total_seconds() / 3600
+			in_time = min(requested_in, doc.in_time or requested_in)
+			out_time = max(requested_out, doc.out_time or requested_out)
+
+		values = {
+			"in_time": in_time,
+			"out_time": out_time,
+			"working_hours": round(hours, 2),
+			"status": "Work From Home" if self.reason == "Work From Home" else "Present",
+			"late_entry": 0,
+			"early_exit": 0,
+			"short_hours": cint(is_short_hours(self.shift, round(hours, 2))),
+			"half_day_status": None,
+		}
+		if self.shift:
+			values.update(evaluate_shift_rules(self.shift, day, in_time, out_time, values["working_hours"]))
+
+		if doc:
+			fields = [*values, "name"]
+			previous = {field: doc.get(field) for field in fields}
+			self.db_set("previous_attendance", json.dumps(previous, default=str), update_modified=False)
+			# not linked via attendance_request: Cancel would then offer to cancel this attendance too
+			doc.db_set(values)
+			doc.add_comment(
+				comment_type="Info",
+				text=_("Added {0} to {1} via Attendance Request {2}").format(self.from_time, self.to_time, self.name),
+			)
+		else:
+			doc = frappe.new_doc("Attendance")
+			doc.update(values)
+			doc.update(
+				{
+					"employee": self.employee,
+					"attendance_date": date,
+					"shift": self.shift,
+					"company": self.company,
+					"attendance_request": self.name,
+				}
+			)
+			doc.insert(ignore_permissions=True)
+			doc.submit()
+
+	def restore_previous_attendance(self):
+		"""Put an attendance changed by a time request back to how it was, instead of cancelling it."""
+		if not self.previous_attendance:
+			return
+
+		previous = json.loads(self.previous_attendance)
+		name = previous.pop("name")
+		if frappe.db.get_value("Attendance", name, "docstatus") == 1:
+			doc = frappe.get_doc("Attendance", name)
+			doc.db_set(previous)
+			doc.add_comment(comment_type="Info", text=_("Restored as the Attendance Request was cancelled"))
 
 	def should_mark_attendance(self, attendance_date: str) -> bool:
 		# Check if attendance_date is a holiday
@@ -319,7 +464,7 @@ class AttendanceRequest(Document):
 				attendance_warnings.append({"date": attendance_date, "reason": "Holiday", "action": "Skip"})
 			elif self.has_leave_record(attendance_date):
 				attendance_warnings.append({"date": attendance_date, "reason": "On Leave", "action": "Skip"})
-			elif self.status_unchanged(attendance_date):
+			elif not self.is_time_request() and self.status_unchanged(attendance_date):
 				attendance_warnings.append(
 					{"date": attendance_date, "reason": "Attendance status unchanged", "action": "Skip"}
 				)
@@ -336,3 +481,43 @@ class AttendanceRequest(Document):
 					)
 
 		return attendance_warnings
+
+
+@frappe.whitelist(methods=["POST"])
+def request_cancellation(name: str, reason: str) -> None:
+	"""Ask HR to revoke a submitted request. Nothing changes until it is approved."""
+	doc = frappe.get_doc("Attendance Request", name)
+	own_employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user})
+	if doc.employee != own_employee:
+		doc.check_permission("cancel")
+
+	if doc.docstatus != 1 or doc.cancellation_status == "Pending":
+		frappe.throw(_("Cancellation can only be requested once, for a submitted request"))
+	if not (reason or "").strip():
+		frappe.throw(_("Please give a reason for the cancellation"))
+
+	doc.db_set({"cancellation_status": "Pending", "cancellation_reason": reason.strip()})
+	doc.add_comment(
+		comment_type="Info",
+		text=_("Requested cancellation: {0}").format(frappe.utils.escape_html(reason.strip())),
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def respond_to_cancellation(name: str, approve: str | int) -> None:
+	doc = frappe.get_doc("Attendance Request", name)
+	doc.check_permission("cancel")
+
+	if doc.docstatus != 1 or doc.cancellation_status != "Pending":
+		frappe.throw(_("There is no pending cancellation for this request"))
+	own_employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user})
+	if doc.employee == own_employee and "System Manager" not in frappe.get_roles():
+		frappe.throw(_("Someone else has to decide on your own cancellation"))
+
+	if cint(approve):
+		doc.db_set("cancellation_status", "Approved")
+		doc.add_comment(comment_type="Info", text=_("Approved the cancellation"))
+		doc.cancel()
+	else:
+		doc.db_set("cancellation_status", "Rejected")
+		doc.add_comment(comment_type="Info", text=_("Rejected the cancellation"))

@@ -56,6 +56,12 @@ async function setup_checkin_action(listview) {
 	const employee = await frappe.xcall("hrms.api.get_current_employee_info");
 	if (!employee) return;
 
+	// show the button only when the employee's shift allows manual check-in at this time
+	const { allowed } = await frappe.xcall(
+		"hrms.hr.doctype.employee_checkin.employee_checkin.get_manual_checkin_status",
+	);
+	if (!allowed) return;
+
 	listview.checkin_employee = employee;
 	listview.track_geolocation = await frappe.db.get_single_value(
 		"HR Settings",

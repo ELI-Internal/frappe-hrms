@@ -13,6 +13,8 @@ frappe.ui.form.on("Attendance", {
 			};
 		});
 
+		frm.trigger("add_clock_out_button");
+
 		if (frm.doc.docstatus === 1 && frm.doc.status === "Absent") {
 			frm.add_custom_button(
 				__("Attendance Request"),
@@ -26,6 +28,44 @@ frappe.ui.form.on("Attendance", {
 				__("Create"),
 			);
 		}
+	},
+
+	add_clock_out_button(frm) {
+		const { docstatus, status, in_time, out_time } = frm.doc;
+		if (docstatus !== 1 || ["On Leave", "Work From Home"].includes(status) || !in_time) return;
+		if (!frappe.perm.has_perm("Attendance", 0, "submit")) return;
+
+		const label = out_time ? __("Correct Clock-out") : __("Add Clock-out");
+		if (!out_time) {
+			frm.dashboard.set_headline(__("Clock-out is missing for this day."), "orange");
+		}
+
+		const button = frm.add_custom_button(label, () => {
+			frappe.prompt(
+				[
+					{
+						fieldname: "out_time",
+						fieldtype: "Datetime",
+						label: __("Clock-out Time"),
+						default: out_time,
+						reqd: 1,
+					},
+					{ fieldname: "reason", fieldtype: "Small Text", label: __("Reason"), reqd: 1 },
+				],
+				(values) => {
+					frappe
+						.call({
+							method: "hrms.hr.doctype.attendance.attendance.set_clock_out",
+							args: { name: frm.doc.name, ...values },
+							freeze: true,
+						})
+						.then(() => frm.reload_doc());
+				},
+				label,
+				__("Save"),
+			);
+		});
+		if (!out_time) button.removeClass("btn-default").addClass("btn-primary");
 	},
 
 	employee(frm) {

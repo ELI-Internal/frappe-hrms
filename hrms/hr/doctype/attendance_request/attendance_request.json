@@ -16,6 +16,8 @@
   "column_break_5",
   "from_date",
   "to_date",
+  "from_time",
+  "to_time",
   "half_day",
   "half_day_date",
   "include_holidays",
@@ -24,7 +26,10 @@
   "reason",
   "column_break_4",
   "explanation",
-  "amended_from"
+  "cancellation_status",
+  "cancellation_reason",
+  "amended_from",
+  "previous_attendance"
  ],
  "fields": [
   {
@@ -78,15 +83,30 @@
    "reqd": 1
   },
   {
+   "description": "For late arrival or early exit: the time to add to the day, e.g. 17:00 to 19:00. Leave blank for a full-day request.",
+   "fieldname": "from_time",
+   "fieldtype": "Time",
+   "label": "From Time",
+   "mandatory_depends_on": "eval:doc.to_time"
+  },
+  {
+   "fieldname": "to_time",
+   "fieldtype": "Time",
+   "label": "To Time",
+   "mandatory_depends_on": "eval:doc.from_time"
+  },
+  {
    "default": "0",
    "fieldname": "half_day",
    "fieldtype": "Check",
+   "hidden": 1,
    "label": "Half Day"
   },
   {
    "depends_on": "half_day",
    "fieldname": "half_day_date",
    "fieldtype": "Date",
+   "hidden": 1,
    "label": "Half Day Date",
    "mandatory_depends_on": "half_day"
   },
@@ -113,6 +133,28 @@
    "label": "Explanation"
   },
   {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.cancellation_status",
+   "fieldname": "cancellation_status",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Cancellation Status",
+   "no_copy": 1,
+   "options": "\nPending\nApproved\nRejected",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.cancellation_status",
+   "fieldname": "cancellation_reason",
+   "fieldtype": "Small Text",
+   "label": "Cancellation Reason",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "amended_from",
    "fieldtype": "Link",
    "label": "Amended From",
@@ -134,12 +176,21 @@
    "fieldname": "include_holidays",
    "fieldtype": "Check",
    "label": "Include Holidays"
+  },
+  {
+   "fieldname": "previous_attendance",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Previous Attendance",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1
   }
  ],
  "icon": "calendar-plus",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-10-05 15:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Attendance Request",

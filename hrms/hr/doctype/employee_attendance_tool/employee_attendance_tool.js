@@ -4,6 +4,13 @@ frappe.ui.form.on("Employee Attendance Tool", {
 		frm.trigger("reset_tool_actions");
 		hide_field("select_employees_section");
 		hide_field("marked_attendance_section");
+		frm.set_df_property("status", "options", [
+			{ label: "", value: "" },
+			{ label: __("Present (Full Day)"), value: "Present" },
+			{ label: __("Half Day"), value: "Half Day" },
+			{ label: __("Absent"), value: "Absent" },
+			{ label: __("Work From Home"), value: "Work From Home" },
+		]);
 	},
 
 	onload(frm) {
@@ -105,6 +112,12 @@ frappe.ui.form.on("Employee Attendance Tool", {
 				}
 			});
 	},
+	get_timings(employee) {
+		if (employee.punches) return `${__("Incomplete")}: ${employee.punches}`;
+		if (!employee.first_in && !employee.last_out) return __("No check-in");
+		return `${__("IN")} ${employee.first_in || "--"}, ${__("OUT")} ${employee.last_out || "--"}`;
+	},
+
 	show_employees_to_mark(frm, html_fieldname, multicheck_fieldname, employee_list) {
 		if (!employee_list.length) return;
 		const $wrapper = frm.get_field(html_fieldname).$wrapper;
@@ -116,11 +129,11 @@ frappe.ui.form.on("Employee Attendance Tool", {
 				fieldname: multicheck_fieldname,
 				fieldtype: "MultiCheck",
 				select_all: true,
-				columns: 3,
+				columns: 2,
 				get_data: () => {
 					return employee_list.map((employee) => {
 						return {
-							label: `${employee.employee} : ${employee.employee_name}`,
+							label: `${employee.employee} : ${employee.employee_name} (${frm.events.get_timings(employee)})`,
 							value: employee.employee,
 							checked: 0,
 						};
@@ -167,6 +180,9 @@ frappe.ui.form.on("Employee Attendance Tool", {
 						return `<span style="color:#318AD8">${__(value)}</span>`;
 				},
 			},
+			{ name: "first_in", id: "first_in", content: __("In Time"), width: 90 },
+			{ name: "last_out", id: "last_out", content: __("Out Time"), width: 90 },
+			{ name: "working_hours", id: "working_hours", content: __("Hours"), width: 80 },
 			{
 				name: "shift",
 				id: "shift",
@@ -196,6 +212,9 @@ frappe.ui.form.on("Employee Attendance Tool", {
 			return [
 				`${entry.employee} : ${entry.employee_name}`,
 				entry.status,
+				entry.first_in,
+				entry.last_out,
+				entry.working_hours,
 				entry.shift,
 				entry.leave_type,
 			];

@@ -33,6 +33,9 @@
   "column_break_18",
   "enable_early_exit_marking",
   "early_exit_grace_period",
+  "manual_checkin_section",
+  "allow_manual_checkin",
+  "manual_checkin_before_shift_start",
   "overtime_section",
   "allow_overtime",
   "overtime_type"
@@ -206,6 +209,28 @@
    "label": "Automatically update Last Sync of Checkin"
   },
   {
+   "collapsible": 1,
+   "fieldname": "manual_checkin_section",
+   "fieldtype": "Section Break",
+   "label": "Manual Check-in"
+  },
+  {
+   "default": "0",
+   "description": "Show the Check In / Check Out button (Desk and mobile app) to employees on this shift. If not set, employees on this shift cannot check in manually.",
+   "fieldname": "allow_manual_checkin",
+   "fieldtype": "Check",
+   "label": "Allow Manual Check-in"
+  },
+  {
+   "default": "30",
+   "depends_on": "allow_manual_checkin",
+   "description": "The button is shown from this many minutes before the shift start time until the check-out window after the shift end closes. Set 0 to show it all day on days the employee has this shift.",
+   "fieldname": "manual_checkin_before_shift_start",
+   "fieldtype": "Int",
+   "label": "Show Check-in Button Before Shift Start (in minutes)",
+   "non_negative": 1
+  },
+  {
    "fieldname": "overtime_section",
    "fieldtype": "Section Break",
    "label": "Overtime"
@@ -227,7 +252,7 @@
  ],
  "icon": "clock",
  "links": [],
- "modified": "2026-10-05 15:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Shift Type",

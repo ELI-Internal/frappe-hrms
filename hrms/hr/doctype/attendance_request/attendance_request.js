@@ -2,6 +2,7 @@
 // For license information, please see license.txt
 frappe.ui.form.on("Attendance Request", {
 	refresh(frm) {
+		frm.trigger("add_cancellation_buttons");
 		frm.trigger("show_attendance_warnings");
 	},
 
@@ -52,5 +53,43 @@ frappe.ui.form.on("Attendance Request", {
 				}
 			},
 		});
+	},
+
+	add_cancellation_buttons(frm) {
+		if (frm.doc.docstatus !== 1) return;
+
+		const method = "hrms.hr.doctype.attendance_request.attendance_request.";
+		const call = (name, args) =>
+			frappe
+				.call({ method: method + name, args: { name: frm.doc.name, ...args }, freeze: true })
+				.then(() => frm.reload_doc());
+		const can_decide = frappe.perm.has_perm(frm.doctype, 0, "cancel");
+
+		if (frm.doc.cancellation_status === "Pending") {
+			frm.dashboard.set_headline(
+				__("Cancellation requested: {0}", [frappe.utils.escape_html(frm.doc.cancellation_reason)]),
+				"orange",
+			);
+			if (!can_decide) return;
+			frm.add_custom_button(__("Approve Cancellation"), () =>
+				frappe.confirm(__("Cancel this request and undo its attendance changes?"), () =>
+					call("respond_to_cancellation", { approve: 1 }),
+				),
+			);
+			frm.add_custom_button(__("Reject Cancellation"), () =>
+				frappe.confirm(__("Keep this request as it is?"), () =>
+					call("respond_to_cancellation", { approve: 0 }),
+				),
+			);
+		} else if (!can_decide) {
+			frm.add_custom_button(__("Request Cancellation"), () =>
+				frappe.prompt(
+					{ fieldname: "reason", fieldtype: "Small Text", label: __("Reason"), reqd: 1 },
+					(values) => call("request_cancellation", values),
+					__("Request Cancellation"),
+					__("Send"),
+				),
+			);
+		}
 	},
 });

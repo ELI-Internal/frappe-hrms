@@ -30,6 +30,7 @@
   "column_break_18",
   "late_entry",
   "early_exit",
+  "short_hours",
   "amended_from",
   "modify_half_day_status",
   "overtime_section",
@@ -191,6 +192,13 @@
    "label": "Early Exit"
   },
   {
+   "default": "0",
+   "description": "Working hours are below the shift duration",
+   "fieldname": "short_hours",
+   "fieldtype": "Check",
+   "label": "Short Hours"
+  },
+  {
    "fieldname": "details_section",
    "fieldtype": "Section Break",
    "label": "Details"
@@ -262,7 +270,7 @@
  "idx": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-10-05 15:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Attendance",

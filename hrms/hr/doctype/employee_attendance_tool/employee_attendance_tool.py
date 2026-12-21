@@ -7,8 +7,9 @@ import json
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils import getdate
+from frappe.utils import format_time, getdate
 
+from hrms.hr.attendance_day import get_checkins, get_in_out
 from hrms.hr.doctype.attendance.attendance import validate_employee_access
 
 
@@ -95,7 +96,7 @@ def get_employees(
 	# marked attendance
 	attendance_list = frappe.get_list(
 		"Attendance",
-		fields=["employee", "employee_name", "status", "shift", "leave_type"],
+		fields=["employee", "employee_name", "status", "shift", "leave_type", "in_time", "out_time", "working_hours"],
 		filters={
 			"attendance_date": date,
 			"docstatus": 1,
@@ -119,11 +120,31 @@ def get_employees(
 	)
 	if filter_by_shift:
 		unmarked_attendance = _get_unmarked_attendance_with_shift(unmarked_attendance, shift, date)
+	add_timings(attendance_list, half_day_attendance_list, unmarked_attendance, date=getdate(date))
 	return {
 		"marked": attendance_list,
 		"half_day_marked": half_day_attendance_list,
 		"unmarked": unmarked_attendance,
 	}
+
+
+def add_timings(marked: list, half_day: list, unmarked: list, date: datetime.date) -> None:
+	"""Show the day's clock-in and clock-out, so HR can decide between full day and half day."""
+	rows = [*marked, *half_day, *unmarked]
+	if not rows:
+		return
+
+	checkins = get_checkins([row.employee for row in rows], date)
+	for row in rows:
+		# attendance holds the corrected timings, else read them from the check-ins
+		record = row if row.get("in_time") or row.get("out_time") else None
+		logs = checkins.get(row.employee, [])
+		first_in, last_out = get_in_out(logs, record)
+		if logs and not (first_in or last_out):
+			# unpaired entries, e.g. an OUT followed by an IN: list them as they are
+			row.punches = ", ".join(f"{log.log_type} {format_time(log.time, 'HH:mm')}" for log in logs)
+		row.first_in = format_time(first_in, "HH:mm") if first_in else None
+		row.last_out = format_time(last_out, "HH:mm") if last_out else None
 
 
 def _get_unmarked_attendance(employee_list: list[dict], attendance_list: list[dict]) -> list[dict]:
