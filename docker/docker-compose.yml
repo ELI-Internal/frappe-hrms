@@ -1,4 +1,3 @@
-version: "3.8" # Updated version
 services:
   mariadb:
     image: mariadb:10.8
@@ -24,13 +23,14 @@ services:
     image: redis:alpine
 
   frappe:
-    image: frappe/bench:latest
+    image: frappe/bench:v5.31.0 # pinned: the "latest" pushed 2026-12-18 has an empty /etc/passwd
     command: bash /workspace/init.sh
     environment:
       - SHELL=/bin/bash
     working_dir: /home/frappe
     volumes:
       - .:/workspace
+      - ..:/home/frappe/hrms-src
     ports:
       - 8000:8000
       - 9000:9000
