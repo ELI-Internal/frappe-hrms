@@ -1,9 +1,13 @@
 #!bin/bash
 
+# Newer MariaDB clients (11.4+) require SSL by default, but the mariadb:10.8
+# server has no SSL configured, which breaks `bench new-site` (ERROR 2026).
+printf '[client]\nskip-ssl\n' > ~/.my.cnf
+
 if [ -d "/home/frappe/frappe-bench/apps/frappe" ]; then
     echo "Bench already exists, skipping init"
     cd frappe-bench
-    bench start
+    exec bench start
 else
     echo "Creating new bench..."
 fi
