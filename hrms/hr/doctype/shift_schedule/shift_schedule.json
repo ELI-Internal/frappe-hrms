@@ -26,14 +26,16 @@
    "in_list_view": 1,
    "label": "Frequency",
    "options": "Every Week\nEvery 2 Weeks\nEvery 3 Weeks\nEvery 4 Weeks",
-   "reqd": 1
+   "reqd": 1,
+   "allow_on_submit": 1
   },
   {
    "fieldname": "repeat_on_days",
    "fieldtype": "Table",
    "label": "Repeat On Days",
    "options": "Assignment Rule Day",
-   "reqd": 1
+   "reqd": 1,
+   "allow_on_submit": 1
   },
   {
    "fieldname": "column_break_iprq",
@@ -46,7 +48,8 @@
    "in_standard_filter": 1,
    "label": "Shift Type",
    "options": "Shift Type",
-   "reqd": 1
+   "reqd": 1,
+   "allow_on_submit": 1
   },
   {
    "fieldname": "amended_from",
@@ -68,7 +71,7 @@
    "link_fieldname": "shift_schedule"
   }
  ],
- "modified": "2026-10-05 15:00:00.000000",
+ "modified": "2026-12-21 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Shift Schedule",
