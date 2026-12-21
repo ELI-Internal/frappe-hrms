@@ -15,8 +15,10 @@ from frappe.utils import (
 	cstr,
 	flt,
 	format_date,
+	format_time,
 	get_datetime,
 	get_link_to_form,
+	get_time,
 	getdate,
 	now_datetime,
 	nowdate,
@@ -558,6 +560,43 @@ def get_employee_shift(employee: str, for_date: str | date | None = None) -> str
 	return None
 
 
+def get_timing_info(record: dict) -> str:
+	"""Explains the Late, Early Exit and Short Hours marks, and hours left incomplete."""
+	from hrms.hr.doctype.employee_checkin.employee_checkin import calculate_time_difference
+	from hrms.hr.doctype.shift_type.shift_type import is_full_day_shift
+
+	if not (record.shift and record.in_time and record.out_time):
+		return ""
+
+	shift = frappe.get_cached_doc("Shift Type", record.shift)
+	start, end = get_time(shift.start_time), get_time(shift.end_time)
+	info = []
+
+	if record.late_entry:
+		info.append(_("Late: checked in at {0}").format(format_time(record.in_time, "hh:mm a")))
+	if record.early_exit:
+		info.append(_("Early Exit: checked out at {0}").format(format_time(record.out_time, "hh:mm a")))
+
+	if not is_full_day_shift(start, end):
+		required = calculate_time_difference(shift.start_time, shift.end_time)
+		worked = flt(record.working_hours)
+		if worked < required:
+			info.append(
+				_("Hours not completed: worked {0} of {1} (short by {2})").format(
+					as_hours_and_minutes(worked),
+					as_hours_and_minutes(required),
+					as_hours_and_minutes(required - worked),
+				)
+			)
+
+	return "\n".join(info)
+
+
+def as_hours_and_minutes(hours: float) -> str:
+	hours, minutes = divmod(round(hours * 60), 60)
+	return _("{0}h {1}m").format(hours, minutes)
+
+
 @frappe.whitelist()
 def get_list_marks(names: str | list) -> dict:
 	"""Missing punch and leave/attendance request details for rows of the Attendance list."""
@@ -566,7 +605,19 @@ def get_list_marks(names: str | list) -> dict:
 	records = frappe.get_list(
 		"Attendance",
 		filters={"name": ("in", frappe.parse_json(names))},
-		fields=["name", "employee", "attendance_date", "status", "in_time", "out_time"],
+		fields=[
+			"name",
+			"employee",
+			"attendance_date",
+			"status",
+			"in_time",
+			"out_time",
+			"shift",
+			"working_hours",
+			"late_entry",
+			"early_exit",
+			"short_hours",
+		],
 		limit_page_length=0,
 	)
 	if not records:
@@ -602,6 +653,7 @@ def get_list_marks(names: str | list) -> dict:
 		result[record.name] = {
 			"missing": missing,
 			"requests": "\n".join(requests[date].get(record.employee, [])),
+			"info": "" if missing else get_timing_info(record),
 		}
 	return result
 

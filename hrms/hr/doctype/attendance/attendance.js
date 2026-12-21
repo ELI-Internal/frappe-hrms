@@ -14,6 +14,7 @@ frappe.ui.form.on("Attendance", {
 		});
 
 		frm.trigger("add_clock_out_button");
+		frm.trigger("show_timing_info");
 
 		if (frm.doc.docstatus === 1 && frm.doc.status === "Absent") {
 			frm.add_custom_button(
@@ -28,6 +29,22 @@ frappe.ui.form.on("Attendance", {
 				__("Create"),
 			);
 		}
+	},
+
+	show_timing_info(frm) {
+		if (frm.doc.docstatus !== 1 || !frm.doc.in_time || !frm.doc.out_time) return;
+
+		frappe
+			.call({
+				method: "hrms.hr.doctype.attendance.attendance.get_list_marks",
+				args: { names: [frm.doc.name] },
+			})
+			.then((r) => {
+				const info = r.message?.[frm.doc.name]?.info;
+				if (!info) return;
+				const lines = info.split("\n").map(frappe.utils.escape_html);
+				frm.dashboard.set_headline(lines.join("<br>"), "red");
+			});
 	},
 
 	add_clock_out_button(frm) {

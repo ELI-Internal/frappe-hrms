@@ -28,9 +28,11 @@
   "last_sync_of_checkin",
   "auto_update_last_sync",
   "grace_period_settings_auto_attendance_section",
+  "late_mark_after",
   "enable_late_entry_marking",
   "late_entry_grace_period",
   "column_break_18",
+  "early_mark_before",
   "enable_early_exit_marking",
   "early_exit_grace_period",
   "manual_checkin_section",
@@ -106,7 +108,7 @@
    "non_negative": 1
   },
   {
-   "depends_on": "enable_late_entry_marking",
+   "depends_on": "eval:doc.enable_late_entry_marking && !doc.late_mark_after",
    "description": "The time after the shift start time when check-in is considered as late (in minutes).",
    "fieldname": "late_entry_grace_period",
    "fieldtype": "Int",
@@ -118,7 +120,7 @@
    "fieldtype": "Column Break"
   },
   {
-   "depends_on": "enable_early_exit_marking",
+   "depends_on": "eval:doc.enable_early_exit_marking && !doc.early_mark_before",
    "description": "The time before the shift end time when check-out is considered as early (in minutes).",
    "fieldname": "early_exit_grace_period",
    "fieldtype": "Int",
@@ -186,13 +188,15 @@
    "default": "0",
    "fieldname": "enable_late_entry_marking",
    "fieldtype": "Check",
-   "label": "Enable Late Entry Marking"
+   "label": "Enable Late Entry Marking",
+   "read_only_depends_on": "eval:doc.late_mark_after"
   },
   {
    "default": "0",
    "fieldname": "enable_early_exit_marking",
    "fieldtype": "Check",
-   "label": "Enable Early Exit Marking"
+   "label": "Enable Early Exit Marking",
+   "read_only_depends_on": "eval:doc.early_mark_before"
   },
   {
    "default": "Blue",
@@ -248,11 +252,23 @@
    "label": "Overtime Type",
    "mandatory_depends_on": "eval:doc.allow_overtime == 1",
    "options": "Overtime Type"
+  },
+  {
+   "description": "Check-in after this time gets a red Late mark, e.g. 10:30 AM. Leave empty to use the grace period.",
+   "fieldname": "late_mark_after",
+   "fieldtype": "Time",
+   "label": "Allowed In Time"
+  },
+  {
+   "description": "Check-out before this time gets a red Early Exit mark. Leave empty to use the grace period.",
+   "fieldname": "early_mark_before",
+   "fieldtype": "Time",
+   "label": "Allowed Out Time"
   }
  ],
  "icon": "clock",
  "links": [],
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-21 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Shift Type",

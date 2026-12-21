@@ -69,6 +69,7 @@ class ShiftType(Document):
 			"Strictly based on Log Type in Employee Checkin",
 		]
 		early_exit_grace_period: DF.Int
+		early_mark_before: DF.Time | None
 		enable_auto_attendance: DF.Check
 		enable_early_exit_marking: DF.Check
 		enable_late_entry_marking: DF.Check
@@ -76,6 +77,7 @@ class ShiftType(Document):
 		holiday_list: DF.Link | None
 		last_sync_of_checkin: DF.Datetime | None
 		late_entry_grace_period: DF.Int
+		late_mark_after: DF.Time | None
 		manual_checkin_before_shift_start: DF.Int
 		mark_auto_attendance_on_holidays: DF.Check
 		overtime_type: DF.Link | None
@@ -96,6 +98,7 @@ class ShiftType(Document):
 			self.set_flexible_shift_defaults()
 		else:
 			self.validate_circular_shift(start, end)
+			self.set_grace_periods_from_allowed_times(start, end)
 		self.validate_unlinked_logs()
 		self.validate_absent_buffer_days()
 
@@ -112,6 +115,38 @@ class ShiftType(Document):
 		self.allow_check_out_after_shift_end_time = 0
 		self.enable_late_entry_marking = 0
 		self.enable_early_exit_marking = 0
+		self.late_mark_after = None
+		self.early_mark_before = None
+
+	def set_grace_periods_from_allowed_times(self, start_time: time, end_time: time):
+		"""Late entry and early exit marking work on grace minutes, so convert the allowed times into them"""
+
+		def minutes_between(earlier: time, later: time) -> int:
+			seconds = datetime.combine(date.min, later) - datetime.combine(date.min, earlier)
+			# `seconds` of a negative timedelta wraps to the next day, which covers shifts past midnight
+			return seconds.seconds // 60
+
+		duration = minutes_between(start_time, end_time)
+		for fieldname, grace_field, flag, begin, finish in (
+			("late_mark_after", "late_entry_grace_period", "enable_late_entry_marking", start_time, None),
+			("early_mark_before", "early_exit_grace_period", "enable_early_exit_marking", None, end_time),
+		):
+			# midnight is a valid time, so only skip empty values
+			if self.get(fieldname) in (None, ""):
+				continue
+
+			allowed = get_time(self.get(fieldname))
+			grace = minutes_between(begin or allowed, finish or allowed)
+			if grace > duration:
+				frappe.throw(
+					title=_("Invalid Shift Times"),
+					msg=_("{0} must be between the shift start and end time").format(
+						frappe.bold(_(self.meta.get_label(fieldname)))
+					),
+				)
+
+			self.set(grace_field, grace)
+			self.set(flag, 1)
 
 	def validate_circular_shift(self, start_time: datetime.time, end_time: datetime.time):
 		shift_start, shift_end = self.get_shift_start_and_shift_end(start_time, end_time)

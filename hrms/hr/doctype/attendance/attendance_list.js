@@ -1,17 +1,19 @@
 frappe.listview_settings["Attendance"] = {
-	add_fields: ["status", "attendance_date", "late_entry", "short_hours"],
+	add_fields: ["status", "attendance_date", "late_entry", "early_exit", "short_hours"],
 
 	get_indicator: function (doc) {
 		const short = { Present: __("P"), Absent: __("AB"), "On Leave": __("L"), "Work From Home": __("WFH") };
 		const label = short[doc.status] || __(doc.status);
 		if (
-			(doc.late_entry || doc.short_hours) &&
+			(doc.late_entry || doc.early_exit || doc.short_hours) &&
 			["Present", "Work From Home", "Half Day"].includes(doc.status)
 		) {
 			const marks = [];
 			if (doc.late_entry) marks.push(__("Late"));
+			if (doc.early_exit) marks.push(__("Early Exit"));
 			if (doc.short_hours) marks.push(__("Short Hours"));
-			const filter = doc.late_entry ? "late_entry,=,1" : "short_hours,=,1";
+			const field = ["late_entry", "early_exit", "short_hours"].find((f) => doc[f]);
+			const filter = field + ",=,1";
 			return [[label, ...marks].join(" · "), "red", filter];
 		} else if (["Present", "Work From Home"].includes(doc.status)) {
 			return [label, "green", "status,=," + doc.status];
@@ -46,7 +48,8 @@ frappe.listview_settings["Attendance"] = {
 			let badge = get_badge(doc, show_workflow_state);
 			// the badge shows a short code, so its tooltip spells out the status
 			if (doc.docstatus === 1) {
-				badge = tip(__(doc.status), badge.replace(/title="[^"]*"/, ""));
+				const text = [__(doc.status), marks?.info].filter(Boolean).join("\n");
+				badge = tip(text, badge.replace(/title="[^"]*"/, ""));
 			}
 			if (!marks) return badge;
 
