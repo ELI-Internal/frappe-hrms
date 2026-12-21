@@ -142,9 +142,9 @@ def add_timings(marked: list, half_day: list, unmarked: list, date: datetime.dat
 		first_in, last_out = get_in_out(logs, record)
 		if logs and not (first_in or last_out):
 			# unpaired entries, e.g. an OUT followed by an IN: list them as they are
-			row.punches = ", ".join(f"{log.log_type} {format_time(log.time, 'HH:mm')}" for log in logs)
-		row.first_in = format_time(first_in, "HH:mm") if first_in else None
-		row.last_out = format_time(last_out, "HH:mm") if last_out else None
+			row.punches = ", ".join(f"{log.log_type} {format_time(log.time, 'hh:mm a')}" for log in logs)
+		row.first_in = format_time(first_in, "hh:mm a") if first_in else None
+		row.last_out = format_time(last_out, "hh:mm a") if last_out else None
 
 
 def _get_unmarked_attendance(employee_list: list[dict], attendance_list: list[dict]) -> list[dict]:

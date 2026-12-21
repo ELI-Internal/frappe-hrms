@@ -65,7 +65,7 @@ def get_requests(employees, date):
 	):
 		reason = request.reason
 		if request.from_time and request.to_time:
-			times = f"{format_time(request.from_time, 'HH:mm')} - {format_time(request.to_time, 'HH:mm')}"
+			times = f"{format_time(request.from_time, 'hh:mm a')} - {format_time(request.to_time, 'hh:mm a')}"
 			reason = f"{reason}, {times}"
 		state = _("Approved") if request.docstatus == 1 else _("Pending approval")
 		result.setdefault(request.employee, []).append(
