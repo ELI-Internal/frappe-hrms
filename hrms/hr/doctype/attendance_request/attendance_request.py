@@ -521,3 +521,39 @@ def respond_to_cancellation(name: str, approve: str | int) -> None:
 	else:
 		doc.db_set("cancellation_status", "Rejected")
 		doc.add_comment(comment_type="Info", text=_("Rejected the cancellation"))
+
+
+@frappe.whitelist(methods=["POST"])
+def reopen_request(name: str, reason: str) -> None:
+	"""Bring a cancelled request back to Submitted under the same number, and mark its attendance again."""
+	doc = frappe.get_doc("Attendance Request", name)
+	doc.check_permission("cancel")
+
+	if doc.docstatus != 2:
+		frappe.throw(_("Only a cancelled request can be re-opened"))
+	if not (reason or "").strip():
+		frappe.throw(_("Please give a reason for re-opening"))
+
+	amended = frappe.db.get_value(
+		"Attendance Request", {"amended_from": name, "docstatus": ("<", 2)}, "name"
+	)
+	if amended:
+		frappe.throw(
+			_("This request was already amended as {0}. Use that one instead.").format(
+				get_link_to_form("Attendance Request", amended)
+			)
+		)
+
+	validate_active_employee(doc.employee)
+	# another active request for the same days would clash with this one
+	doc.validate_request_overlap()
+
+	doc.db_set({"docstatus": 1, "cancellation_status": "", "cancellation_reason": None})
+	doc.reload()
+	# any problem here (holiday, missing check-ins, ...) cancels the whole re-open
+	doc.create_attendance_records()
+	doc.add_comment(
+		comment_type="Info",
+		text=_("Re-opened: {0}").format(frappe.utils.escape_html(reason.strip())),
+	)
+	doc.publish_update()

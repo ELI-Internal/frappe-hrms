@@ -3,6 +3,7 @@
 frappe.ui.form.on("Attendance Request", {
 	refresh(frm) {
 		frm.trigger("add_cancellation_buttons");
+		frm.trigger("add_reopen_button");
 		frm.trigger("show_attendance_warnings");
 	},
 
@@ -53,6 +54,26 @@ frappe.ui.form.on("Attendance Request", {
 				}
 			},
 		});
+	},
+
+	add_reopen_button(frm) {
+		if (frm.doc.docstatus !== 2 || !frappe.perm.has_perm(frm.doctype, 0, "cancel")) return;
+
+		frm.add_custom_button(__("Re-open"), () =>
+			frappe.prompt(
+				{ fieldname: "reason", fieldtype: "Small Text", label: __("Reason"), reqd: 1 },
+				(values) =>
+					frappe
+						.call({
+							method: "hrms.hr.doctype.attendance_request.attendance_request.reopen_request",
+							args: { name: frm.doc.name, reason: values.reason },
+							freeze: true,
+						})
+						.then(() => frm.reload_doc()),
+				__("Re-open this request"),
+				__("Re-open"),
+			),
+		);
 	},
 
 	add_cancellation_buttons(frm) {
